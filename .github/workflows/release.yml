@@ -1,0 +1,103 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create or update (e.g. v0.1.0)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Fetch PDFium
+        shell: pwsh
+        run: ./scripts/fetch-pdfium.ps1
+      - name: Build standalone Windows exe
+        run: cargo build --release --features embed-pdfium
+      - name: Package Windows release assets
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/pkg | Out-Null
+          Copy-Item target/release/openpdfeditor.exe dist/openpdfeditor-windows-x64.exe -Force
+          Copy-Item target/release/openpdfeditor.exe dist/pkg/openpdfeditor.exe -Force
+          Copy-Item LICENSE, README.md dist/pkg/ -Force
+          if (Test-Path target/pdfium/PDFIUM-LICENSE) {
+            Copy-Item target/pdfium/PDFIUM-LICENSE dist/pkg/PDFIUM-LICENSE -Force
+          }
+          Compress-Archive -Path dist/pkg/* -DestinationPath dist/openpdfeditor-windows-x64.zip -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: |
+            dist/openpdfeditor-windows-x64.exe
+            dist/openpdfeditor-windows-x64.zip
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libasound2-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Fetch PDFium
+        run: ./scripts/fetch-pdfium.sh
+      - name: Build standalone Linux binary
+        run: cargo build --release --features embed-pdfium
+      - name: Package Linux release asset
+        run: |
+          mkdir -p dist/openpdfeditor-linux-x64
+          cp target/release/openpdfeditor dist/openpdfeditor-linux-x64/
+          cp LICENSE README.md dist/openpdfeditor-linux-x64/
+          if [ -f target/pdfium/PDFIUM-LICENSE ]; then cp target/pdfium/PDFIUM-LICENSE dist/openpdfeditor-linux-x64/; fi
+          tar -czf dist/openpdfeditor-linux-x64.tar.gz -C dist openpdfeditor-linux-x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: dist/openpdfeditor-linux-x64.tar.gz
+
+  publish:
+    needs: [build-windows, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Resolve release tag
+        id: meta
+        shell: bash
+        run: |
+          if [ -n "${{ inputs.tag }}" ]; then
+            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            echo "tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+          else
+            VER=$(grep -m1 '^version = ' Cargo.toml | sed -E 's/version = "(.*)"/\1/')
+            echo "tag=v${VER}" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: OpenPDFEditor ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          files: |
+            artifacts/openpdfeditor-windows-x64.exe
+            artifacts/openpdfeditor-windows-x64.zip
+            artifacts/openpdfeditor-linux-x64.tar.gz

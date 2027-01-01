@@ -9,7 +9,7 @@ use crate::model::{
     BlankPageStyle, MergedSource, OutlineItem, PageEntry, PageSource, SearchHit,
 };
 
-fn platform_lib_name() -> &'static str {
+pub fn platform_lib_name() -> &'static str {
     if cfg!(target_os = "windows") {
         "pdfium.dll"
     } else if cfg!(target_os = "macos") {
@@ -19,8 +19,72 @@ fn platform_lib_name() -> &'static str {
     }
 }
 
+#[cfg(feature = "embed-pdfium")]
+const EMBEDDED_PDFIUM_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pdfium.bin.gz"));
+
+/// Extracts the gzip-embedded PDFium shared library once into the user cache directory
+/// (falling back to the OS temp dir) and returns its path.
+#[cfg(feature = "embed-pdfium")]
+pub fn extract_embedded_pdfium(lib_name: &str) -> Option<PathBuf> {
+    use std::io::Read;
+
+    let expected_len: u64 = env!("OPE_PDFIUM_RAW_LEN").parse().ok()?;
+    let cache_dir = directories::ProjectDirs::from("org", "openpdfeditor", "OpenPDFEditor")
+        .map(|d| d.cache_dir().join("pdfium-8179"))
+        .unwrap_or_else(|| std::env::temp_dir().join("openpdfeditor-pdfium-8179"));
+    let dest = cache_dir.join(lib_name);
+
+    if let Ok(meta) = std::fs::metadata(&dest) {
+        if meta.len() == expected_len {
+            return Some(dest);
+        }
+    }
+
+    std::fs::create_dir_all(&cache_dir).ok()?;
+    let tmp = cache_dir.join(format!(".{lib_name}.{}.tmp", std::process::id()));
+
+    let mut decoder = flate2::read::GzDecoder::new(EMBEDDED_PDFIUM_GZ);
+    let mut raw = Vec::with_capacity(expected_len as usize);
+    if decoder.read_to_end(&mut raw).is_err() {
+        return None;
+    }
+
+    if std::fs::write(&tmp, &raw).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return None;
+    }
+
+    if std::fs::rename(&tmp, &dest).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        if let Ok(meta) = std::fs::metadata(&dest) {
+            if meta.len() == expected_len {
+                return Some(dest);
+            }
+        }
+        return None;
+    }
+
+    Some(dest)
+}
+
+fn try_bind_path(path: &Path) -> Option<Pdfium> {
+    if !path.exists() {
+        return None;
+    }
+    let bindings = Pdfium::bind_to_library(Pdfium::pdfium_platform_library_name_at_path(
+        path.parent().unwrap_or_else(|| Path::new(".")),
+    ));
+    if let Ok(b) = bindings {
+        return Some(Pdfium::new(b));
+    }
+    if let Ok(b) = Pdfium::bind_to_library(path) {
+        return Some(Pdfium::new(b));
+    }
+    None
+}
+
 /// Attempts to locate and bind the PDFium shared library across env var, executable dir,
-/// workspace `target/pdfium/`, and OS library paths.
+/// workspace `target/pdfium/`, embedded payload (when `embed-pdfium` is enabled), and OS library paths.
 pub fn init_pdfium() -> PdfResult<Pdfium> {
     let lib_name = platform_lib_name();
     let mut candidates: Vec<PathBuf> = Vec::new();
@@ -52,16 +116,15 @@ pub fn init_pdfium() -> PdfResult<Pdfium> {
     candidates.push(PathBuf::from("target/pdfium").join(lib_name));
 
     for path in candidates {
-        if path.exists() {
-            let bindings = Pdfium::bind_to_library(Pdfium::pdfium_platform_library_name_at_path(
-                path.parent().unwrap_or_else(|| Path::new(".")),
-            ));
-            if let Ok(b) = bindings {
-                return Ok(Pdfium::new(b));
-            }
-            if let Ok(b) = Pdfium::bind_to_library(&path) {
-                return Ok(Pdfium::new(b));
-            }
+        if let Some(pdfium) = try_bind_path(&path) {
+            return Ok(pdfium);
+        }
+    }
+
+    #[cfg(feature = "embed-pdfium")]
+    if let Some(extracted) = extract_embedded_pdfium(lib_name) {
+        if let Some(pdfium) = try_bind_path(&extracted) {
+            return Ok(pdfium);
         }
     }
 

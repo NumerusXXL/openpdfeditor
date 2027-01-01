@@ -23,6 +23,16 @@ Designed around the things students and researchers actually do every day — re
 - **Rendering & Text Geometry:** Google **PDFium** via [`pdfium-render`](https://github.com/ajrcarey/pdfium-render) (Apache-2.0)
 - **Annotation Serialization & Study Templates:** [`lopdf`](https://github.com/J-F-Liu/lopdf) (MIT)
 
+## Download Windows `.exe` (GitHub Actions / Releases)
+
+Every push to `main` (and manual run of the **CI** workflow) builds a **single-file standalone `openpdfeditor.exe`** with PDFium embedded inside — no separate `pdfium.dll` needed:
+
+1. Open the repository's **Actions** tab on GitHub and click the latest green **CI** run.
+2. Under **Artifacts**, download **`openpdfeditor-windows-x64-exe`** (raw `.exe`) or **`openpdfeditor-windows-x64-zip`** (`.exe` + licenses/README).
+3. Unzip (if using the `.zip`) and double-click `openpdfeditor.exe`.
+
+For permanent versioned downloads, push a tag like `v0.1.0` (or trigger the **Release** workflow manually) to publish assets to GitHub **Releases**.
+
 ## Building from Source
 
 ### Prerequisites
@@ -49,9 +59,19 @@ cargo run --release
 cargo run --release -- lecture07.pdf
 ```
 
-> When distributing a built binary, place `libpdfium.so` (Linux) or `pdfium.dll` (Windows) in the same folder as the `openpdfeditor` executable.
+### 3. Single-File Standalone Build (`embed-pdfium`)
 
-### 3. Test
+To bundle PDFium (gzip-compressed) directly into the executable so it runs standalone without a separate `libpdfium.so` / `pdfium.dll`:
+
+```bash
+cargo build --release --features embed-pdfium
+```
+
+On first launch, the binary extracts PDFium once into your OS cache directory and reuses it on subsequent launches.
+
+> Without `--features embed-pdfium`, place `libpdfium.so` (Linux) or `pdfium.dll` (Windows) next to the `openpdfeditor` executable when distributing.
+
+### 4. Test
 
 ```bash
 cargo test

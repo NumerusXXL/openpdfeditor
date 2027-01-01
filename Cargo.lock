@@ -3093,6 +3093,7 @@ version = "0.1.0"
 dependencies = [
  "arboard",
  "directories",
+ "flate2",
  "iced",
  "iced_test",
  "image",
