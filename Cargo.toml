@@ -1,0 +1,38 @@
+[package]
+name = "openpdfeditor"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Fast, clean native Rust PDF reader and study annotator for Windows and Linux"
+repository = "https://github.com/NumerusXXL/openpdfeditor"
+rust-version = "1.88"
+
+[lib]
+name = "openpdfeditor"
+path = "src/lib.rs"
+
+[[bin]]
+name = "openpdfeditor"
+path = "src/main.rs"
+
+[dependencies]
+iced = { version = "0.14.0", features = ["canvas", "image", "svg", "advanced", "fira-sans", "smol"] }
+pdfium-render = { version = "0.9.8", features = ["pdfium_8179"] }
+lopdf = "0.48.0"
+rfd = "0.18.0"
+arboard = "3.7.0"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+directories = "6.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+uuid = { version = "1.30", features = ["v4"] }
+thiserror = "2.0"
+
+[dev-dependencies]
+iced_test = "0.14.0"
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
